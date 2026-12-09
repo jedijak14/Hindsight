@@ -47,6 +47,16 @@ class MemoryTests(unittest.TestCase):
         try:self.request("/api/vault/note?path="+quote("../private.md"))
         except Exception as e:self.assertEqual(e.code,400)
         else:self.fail("Expected path traversal to be rejected")
+    def test_encrypted_sync_import_merges_and_blocks_traversal(self):
+        snapshot={"version":1,"memories":[{"title":"Sync fact","content":"Stored only after decrypting","category":"Note"}],"notes":[{"path":"folder/guide.md","content":"# Guide\\n\\nLocal note."},{"path":"../escape.md","content":"outside vault"}]}
+        _,first=self.request("/api/sync/import",snapshot)
+        self.assertEqual(first,{"memories_added":1,"notes_added":1})
+        _,again=self.request("/api/sync/import",snapshot)
+        self.assertEqual(again,{"memories_added":0,"notes_added":0})
+        self.assertFalse((Path(self.temp.name)/"escape.md").exists())
+        _,exported=self.request("/api/sync/export")
+        self.assertEqual(len(exported["memories"]),1)
+        self.assertEqual(exported["notes"][0]["path"],"folder/guide.md")
     def test_validation_rejects_blank_memory(self):
         req=Request(self.base+"/api/memories",data=b'{"title":"","content":"no"}',method="POST",headers={"Content-Type":"application/json"})
         try:urlopen(req)

@@ -71,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status); self.send_header("Content-Type",content_type); self.send_header("Content-Length",str(len(body))); self.cors(); self.end_headers(); self.wfile.write(body)
     def read_json(self):
         n=int(self.headers.get("Content-Length", "0"))
-        if n > 1_000_000: raise ValueError("Request too large.")
+        if n > 12_000_000: raise ValueError("Request too large.")
         return json.loads(self.rfile.read(n) or b"{}")
     def authorized(self):
         origin=self.headers.get("Origin", "")
@@ -127,6 +127,13 @@ class Handler(BaseHTTPRequestHandler):
                     files.append({"path":f.relative_to(VAULT_DIR).as_posix(),"title":title,"updated_at":datetime.fromtimestamp(f.stat().st_mtime,timezone.utc).isoformat(timespec="seconds"),"preview":text[:240]})
                 except (OSError,UnicodeError): pass
             return self.respond(200,{"vault_path":str(VAULT_DIR),"files":files})
+        if path == "/api/sync/export":
+            db=connect(); memories=[dict(r) for r in db.execute("SELECT * FROM memories ORDER BY updated_at DESC LIMIT 5000").fetchall()]; db.close()
+            notes=[]
+            for f in sorted(VAULT_DIR.rglob("*.md"))[:500]:
+                try: notes.append({"path":f.relative_to(VAULT_DIR).as_posix(),"content":f.read_text(encoding="utf-8")[:200000]})
+                except (OSError,UnicodeError): pass
+            return self.respond(200,{"version":1,"exported_at":now(),"memories":memories,"notes":notes})
         if path == "/api/export": return self.respond(200,{"exported_at":now(),"memories":all_memories()})
         if path == "/" or path.startswith("/assets/") or path == "/favicon.ico":
             target=WEB_DIR / ("index.html" if path == "/" else path.lstrip("/"))
@@ -138,6 +145,37 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized(): return self.respond(401,{"error":"Unauthorized"})
         try: data=self.read_json()
         except Exception as e: return self.respond(400,{"error":str(e)})
+        if self.path == "/api/sync/import":
+            memories=data.get("memories",[]); notes=data.get("notes",[])
+            if not isinstance(memories,list) or not isinstance(notes,list) or len(memories)>5000 or len(notes)>500:
+                return self.respond(400,{"error":"Invalid sync snapshot or item limit exceeded."})
+            added_memories=added_notes=0
+            for item in memories:
+                if not isinstance(item,dict): continue
+                title=str(item.get("title","" )).strip(); content=str(item.get("content","" )).strip(); category=str(item.get("category","Note"))[:40]
+                if not title or not content or len(content)>200000: continue
+                db=connect(); exists=db.execute("SELECT 1 FROM memories WHERE title=? AND content=? AND category=? LIMIT 1",(title,content,category)).fetchone(); db.close()
+                if not exists:
+                    try: create_memory(item); added_memories+=1
+                    except ValueError: pass
+            VAULT_DIR.mkdir(parents=True,exist_ok=True)
+            for item in notes:
+                if not isinstance(item,dict): continue
+                rel=str(item.get("path","" )).replace("\\","/"); content=str(item.get("content",""))
+                try:
+                    if not rel or len(content)>200000: continue
+                    target=(VAULT_DIR/rel).resolve(); target.relative_to(VAULT_DIR.resolve())
+                except (ValueError,OSError): continue
+                if target.suffix.lower()!=".md": continue
+                target.parent.mkdir(parents=True,exist_ok=True)
+                if target.exists():
+                    try:
+                        if target.read_text(encoding="utf-8")==content: continue
+                    except (OSError,UnicodeError): continue
+                    base=target.stem; n=2
+                    while target.exists(): target=target.with_name(f"{base}-sync-{n}.md"); n+=1
+                target.write_text(content,encoding="utf-8"); added_notes+=1
+            return self.respond(200,{"memories_added":added_memories,"notes_added":added_notes})
         if self.path == "/api/memories":
             try: return self.respond(201,{"memory":create_memory(data)})
             except ValueError as e: return self.respond(400,{"error":str(e)})

@@ -66,6 +66,18 @@ python .\server.py
 
 Binding to `0.0.0.0` is intentionally opt-in. Prefer binding to your Tailscale interface IP if practical, and configure Windows Firewall to allow only private-network traffic. The default allowlist is empty.
 
+## Email accounts and encrypted sync
+
+The web UI includes real email/password sign-up and sign-in through a Supabase Auth project. There is no shared Hindsight account service to provision on your behalf, so make your own Supabase project and enter its **Project URL** and **public anon key** in the sign-in window. Never enter a `service_role` key. Supabase may require email confirmation before the first sign-in.
+
+1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL Editor. The table has row-level security: each authenticated account can access only its own row.
+2. In Supabase **Authentication → URL Configuration**, allow the exact Hindsight web origin as a redirect URL. Enable email confirmation if desired.
+3. In Hindsight, enter the Project URL and public anon key, then create/sign into your email account.
+4. On each device, start its local Hindsight engine and connect it in Settings. Sign in, enter the same **sync passphrase** (minimum 12 characters), and choose **Sync now · encrypted**.
+4. Snapshot encryption happens in the browser with AES-256-GCM; the key is derived with PBKDF2-SHA-256. Only ciphertext is sent to Supabase. The sync passphrase is never uploaded or stored by Hindsight. If you lose it, the cloud snapshot cannot be recovered.
+
+Sync is an explicit merge, not continuous/background sync: existing memories are deduplicated and conflicting Markdown notes are preserved as a `-sync-N` copy. Keep a separate backup. Supabase stores account auth and the encrypted snapshot; your working SQLite database and Markdown vault remain local.
+
 ## Configuration
 
 | Variable | Default | Purpose |
